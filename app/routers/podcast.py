@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
@@ -23,6 +23,18 @@ from ..services import reminders
 from ..services import takedown as takedown_service
 
 router = APIRouter(prefix="/api", tags=["podcast-distribution"])
+
+
+def current_actor(x_actor: str | None = Header(None, alias="X-Actor")) -> str:
+    """Placeholder identity seam for the S2-IAM order.
+
+    Authentication is delivered by S2-IAM, which is a separate order; this one
+    only needs the acting employee to stamp updated_by. Until S2-IAM lands, the
+    caller sends the acting employee in the X-Actor header. After S2-IAM is
+    integrated this dependency becomes the single place to read the principal
+    resolved from the access token instead of the header.
+    """
+    return (x_actor or "").strip() or "podcast-ops"
 
 
 def _episode_or_404(session: Session, episode_id: str):
@@ -46,6 +58,7 @@ def upsert_distribution(
     platform: Platform,
     body: DistributionUpsertBody,
     session: Session = Depends(get_db),
+    actor: str = Depends(current_actor),
 ) -> DistributionOut:
     """Upsert one platform record; invalid https or non-whitelisted host yields 422."""
     episode = _episode_or_404(session, episode_id)
@@ -53,7 +66,7 @@ def upsert_distribution(
         payload = parse_upsert(platform, body)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=jsonable_encoder(exc.errors())) from exc
-    actor = body.updated_by or "podcast-ops"
+    actor = body.updated_by or actor
     record = dist_service.upsert_distribution(session, episode, platform, payload, actor)
     session.commit()
     return DistributionOut.model_validate(record)

@@ -52,3 +52,21 @@ def test_task_run_uses_injected_time(session, episode, monkeypatch):
         "external_url": stale.external_url,
         "submitted_at": stale.submitted_at,
     }]
+
+def test_exactly_seven_days_is_not_stale(session, episode):
+    """The threshold is strict: exactly days old is not stale, older is."""
+    now = datetime(2026, 12, 7, 0, 0, tzinfo=timezone.utc)
+    boundary = _add_record(
+        session, episode, Platform.ximalaya, DistributionStatus.submitted,
+        now - timedelta(days=7),
+    )
+    just_over = _add_record(
+        session, episode, Platform.xiaoyuzhou, DistributionStatus.submitted,
+        now - timedelta(days=7) - timedelta(seconds=1),
+    )
+
+    listed = reminders.stale_submitted(session, now=now)
+    ids = [record.id for record in listed]
+    assert boundary.id not in ids
+    assert just_over.id in ids
+    assert ids == [just_over.id]

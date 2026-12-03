@@ -10,14 +10,14 @@ Command: python -m pytest (testpaths=tests, pythonpath=.)
 Raw tail:
 
 ```
-..................                                                       [100%]
+....................                                                     [100%]
 ============================== warnings summary ==============================
 C:\Users\Administrator\.venvs\hf-bgm\Lib\site-packages\starlette\testclient.py:40
   C:\Users\Administrator\.venvs\hf-bgm\Lib\site-packages\starlette\testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-18 passed, 1 warning in 0.45s
+20 passed, 1 warning in 0.61s
 ```
 
 Coverage of the three acceptance criteria:
@@ -87,8 +87,21 @@ task_status_enum -> CHECK ((status)::text = ANY (ARRAY['open', 'done']))
   status == live and deleted_at IS NULL, which is what feeds the mini-program
   external_links endpoint.
 - app/services/reminders.py stale_submitted keeps status == submitted and
-  submitted_at older than the configured number of days; the reference time
-  is injectable.
+  submitted_at strictly older than the configured number of days; the reference
+  time is injectable. The threshold is strict on purpose:
+  tests/test_weekly_reminder.py::test_exactly_seven_days_is_not_stale asserts a
+  record at exactly now - 7 days is NOT listed while now - 7 days - 1 second is.
+- app/services/distributions.py upsert_distribution is one atomic statement:
+  PostgreSQL uses postgresql.insert(...).on_conflict_do_update on
+  (episode_id, platform), SQLite uses sqlite.insert(...).on_conflict_do_update,
+  and other dialects use a savepoint-protected insert with one update retry.
+  tests/test_concurrent_upsert.py races 8 threads on the same key and asserts a
+  single row remains with no exception (SQLite serializes writers with a
+  database lock, so the test proves no duplicate-key error rather than
+  last-writer ordering).
+- app/routers/podcast.py current_actor is the S2-IAM seam: it reads the acting
+  employee from the X-Actor header and that value is stored in updated_by;
+  integrating S2-IAM replaces this one dependency.
 
 ## 4. Boundaries
 
@@ -96,4 +109,7 @@ task_status_enum -> CHECK ((status)::text = ANY (ARRAY['open', 'done']))
   README.md for the integration point.
 - PostgreSQL 16 is the production target and was used to verify the migration;
   the test suite itself uses SQLite and needs no external service.
+- Authentication and per-organization authorization belong to the S2-IAM
+  order; this repository exposes the seam (current_actor) instead of
+  implementing them.
 - All data used in tests is fictional.

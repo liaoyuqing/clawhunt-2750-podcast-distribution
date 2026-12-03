@@ -159,11 +159,34 @@ The suite covers the three acceptance criteria:
 
 All data used in tests is fictional.
 
+## Authentication seam (S2-IAM)
+
+This order delivers the distribution-record interfaces only. Authentication and
+per-organization authorization belong to the S2-IAM order, which is why the
+requirement allows a stub for interfaces owned by other orders.
+
+The integration point is the current_actor dependency in
+app/routers/podcast.py. Today it reads the acting employee from the X-Actor
+request header (falling back to the PODCAST_DEFAULT_OWNER value when the header
+is absent) and the value is written to DistributionRecord.updated_by. When S2-IAM is integrated, that single
+dependency is replaced by a lookup of the principal resolved from the access
+token; the router and service layers do not change.
+
+## Concurrency
+
+The PUT upsert is a single atomic statement. PostgreSQL and SQLite use
+INSERT ... ON CONFLICT (episode_id, platform) DO UPDATE, so two concurrent PUTs
+for the same episode and platform cannot both insert and cannot surface a
+duplicate-key error as a 500. Other dialects fall back to a savepoint-protected
+insert with one retry as an update. tests/test_concurrent_upsert.py races eight
+threads on the same key and asserts exactly one row remains.
+
 ## Boundaries
 
 - The in-app task store is a persisted stub, not a live IM or task-board
   integration.
-- Authentication and per-organization authorization are outside the scope of
-  this order; endpoints are admin-facing.
+- Authentication and per-organization authorization are delegated to S2-IAM;
+  see the seam section above.
+- Money amounts are not part of this feature, so no amount column exists.
 - Money amounts are not part of this feature, so no amount column exists; the
   integer-cents convention is noted for future monetary tables.
