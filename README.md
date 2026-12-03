@@ -108,6 +108,9 @@ docs/EVIDENCE.md.
 | GET | /api/admin/podcast/distributions/stale-submitted | Records submitted for more than 7 days and still not live |
 | GET | /health | Liveness probe |
 
+Admin and mini-program routes accept the headers X-Actor (acting employee) and
+X-Org-Id / X-Site-Id (tenant); both are the temporary seam described below.
+
 The upsert is keyed on (episode_id, platform): a repeated PUT for the same
 platform updates the existing row instead of creating a second one.
 Validation failures (non-https URL, host outside the platform whitelist,
@@ -163,8 +166,14 @@ The suite covers the three acceptance criteria:
   taken_down and closes the task.
 - tests/test_external_links.py: external_links contains only live records and
   is empty after the takedown cascade.
+- tests/test_tenant_scope.py: a cross-org read and a cross-org write both return
+  404 without writing a row, a same-org read sees its own records, and the
+  stale-submitted reminder list is filtered by org.
 
-All data used in tests is fictional.
+The suite has 27 tests: 10 in test_validation.py, 5 in test_distribution_api.py,
+4 in test_tenant_scope.py, 3 in test_weekly_reminder.py, 2 in
+test_takedown_integration.py, 2 in test_external_links.py and 1 in
+test_concurrent_upsert.py. All data used in tests is fictional.
 
 ## Authentication seam (S2-IAM)
 
@@ -172,12 +181,31 @@ This order delivers the distribution-record interfaces only. Authentication and
 per-organization authorization belong to the S2-IAM order, which is why the
 requirement allows a stub for interfaces owned by other orders.
 
-The integration point is the current_actor dependency in
-app/routers/podcast.py. Today it reads the acting employee from the X-Actor
-request header (falling back to the PODCAST_DEFAULT_OWNER value when the header
-is absent) and the value is written to DistributionRecord.updated_by. When S2-IAM is integrated, that single
-dependency is replaced by a lookup of the principal resolved from the access
-token; the router and service layers do not change.
+Two dependencies in app/routers/podcast.py carry the seam:
+
+- current_actor reads the acting employee from the X-Actor request header
+  (falling back to the service identity podcast-ops when the header is absent);
+  the value is written to DistributionRecord.updated_by.
+- current_scope reads the tenant from the X-Org-Id and X-Site-Id request headers
+  and returns a TenantScope. Every route passes that scope into the service
+  layer, so a request can only read and write its own tenant's data.
+
+When S2-IAM is integrated, these two dependencies are replaced by a lookup of
+the principal (and of its tenant) resolved from the access token; the routes and
+the service layer do not change.
+
+## Tenant isolation
+
+Every query in app/services/distributions.py, app/services/external_links.py and
+app/services/reminders.py takes org_id and site_id and filters on both, and every
+route supplies them from current_scope. An episode that belongs to another org is
+answered with 404, the same response as a missing episode, so the API does not
+disclose that the id exists elsewhere. When both headers are absent no tenant
+filter is applied, which is the single-tenant default of the local test run.
+tests/test_tenant_scope.py asserts that a cross-org read and a cross-org write
+both answer 404, that a same-org read sees its own records, that the
+stale-submitted list only returns the caller's org, and that the refused
+cross-org write leaves no row behind.
 
 ## Concurrency
 
@@ -194,6 +222,5 @@ threads on the same key and asserts exactly one row remains.
   integration.
 - Authentication and per-organization authorization are delegated to S2-IAM;
   see the seam section above.
-- Money amounts are not part of this feature, so no amount column exists.
 - Money amounts are not part of this feature, so no amount column exists; the
   integer-cents convention is noted for future monetary tables.

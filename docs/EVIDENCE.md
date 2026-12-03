@@ -10,14 +10,14 @@ Command: python -m pytest (testpaths=tests, pythonpath=.)
 Raw tail:
 
 ```
-.......................                                                  [100%]
+...........................                                              [100%]
 ============================== warnings summary ==============================
 C:\Users\Administrator\.venvs\hf-bgm\Lib\site-packages\starlette\testclient.py:40
   C:\Users\Administrator\.venvs\hf-bgm\Lib\site-packages\starlette\testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-23 passed, 1 warning in 1.00s
+27 passed, 1 warning in 0.82s
 ```
 
 Coverage of the three acceptance criteria:
@@ -101,9 +101,14 @@ task_status_enum -> CHECK ((status)::text = ANY (ARRAY['open', 'done']))
   single row remains with no exception (SQLite serializes writers with a
   database lock, so the test proves no duplicate-key error rather than
   last-writer ordering).
-- app/routers/podcast.py current_actor is the S2-IAM seam: it reads the acting
-  employee from the X-Actor header and that value is stored in updated_by;
-  integrating S2-IAM replaces this one dependency.
+- app/routers/podcast.py has two S2-IAM seams: current_actor reads the acting
+  employee from the X-Actor header (stored in updated_by) and current_scope reads
+  the tenant from the X-Org-Id / X-Site-Id headers. Every route passes the scope
+  into the service layer, so an episode of another org answers 404 exactly like a
+  missing one rather than disclosing that the id exists.
+- tests/test_tenant_scope.py covers the tenant rules end to end: a cross-org read
+  is 404, a cross-org upsert is 404 and writes no row, a same-org read returns
+  its own record, and stale-submitted only lists the caller's org.
 
 ## 4. Boundaries
 
@@ -112,6 +117,6 @@ task_status_enum -> CHECK ((status)::text = ANY (ARRAY['open', 'done']))
 - PostgreSQL 16 is the production target and was used to verify the migration;
   the test suite itself uses SQLite and needs no external service.
 - Authentication and per-organization authorization belong to the S2-IAM
-  order; this repository exposes the seam (current_actor) instead of
-  implementing them.
+  order; this repository exposes the seams (current_actor, current_scope) and
+  enforces the tenant filter everywhere, instead of implementing them.
 - All data used in tests is fictional.

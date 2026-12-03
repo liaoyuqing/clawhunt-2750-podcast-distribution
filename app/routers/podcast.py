@@ -1,6 +1,7 @@
 """Podcast distribution routes: admin listing/upsert, takedown, links, reminders."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -25,6 +26,14 @@ from ..services import takedown as takedown_service
 router = APIRouter(prefix="/api", tags=["podcast-distribution"])
 
 
+@dataclass(frozen=True)
+class TenantScope:
+    """The tenant the current request may read and write."""
+
+    org_id: str | None
+    site_id: str | None
+
+
 def current_actor(x_actor: str | None = Header(None, alias="X-Actor")) -> str:
     """Placeholder identity seam for the S2-IAM order.
 
@@ -37,18 +46,45 @@ def current_actor(x_actor: str | None = Header(None, alias="X-Actor")) -> str:
     return (x_actor or "").strip() or "podcast-ops"
 
 
-def _episode_or_404(session: Session, episode_id: str):
-    episode = dist_service.get_episode(session, episode_id)
+def current_scope(
+    x_org_id: str | None = Header(None, alias="X-Org-Id"),
+    x_site_id: str | None = Header(None, alias="X-Site-Id"),
+) -> TenantScope:
+    """The tenant seam, filled by the gateway until S2-IAM owns it.
+
+    Admin endpoints take the tenant from X-Org-Id / X-Site-Id; the mini-program
+    endpoints have the same headers injected by the gateway that serves the
+    WeChat client. When S2-IAM is integrated this dependency reads the tenant
+    from the resolved principal instead, and every route keeps working unchanged.
+    An absent header means no tenant filter, which is the single-tenant default
+    used by the local test run.
+    """
+    org_id = (x_org_id or "").strip() or None
+    site_id = (x_site_id or "").strip() or None
+    return TenantScope(org_id=org_id, site_id=site_id)
+
+
+def _episode_or_404(session: Session, episode_id: str, scope: TenantScope):
+    """Load the episode inside the caller's tenant.
+
+    An episode belonging to another org is reported as 404, the same response
+    as a missing one, so the endpoint does not disclose that it exists.
+    """
+    episode = dist_service.get_episode(session, episode_id, org_id=scope.org_id, site_id=scope.site_id)
     if episode is None:
         raise HTTPException(status_code=404, detail="episode not found")
     return episode
 
 
 @router.get("/admin/podcast/episodes/{episode_id}/distributions", response_model=list[DistributionOut])
-def list_distributions(episode_id: str, session: Session = Depends(get_db)) -> list[DistributionOut]:
+def list_distributions(
+    episode_id: str,
+    session: Session = Depends(get_db),
+    scope: TenantScope = Depends(current_scope),
+) -> list[DistributionOut]:
     """Return every platform record of the episode, ordered by platform."""
-    episode = _episode_or_404(session, episode_id)
-    records = dist_service.list_distributions(session, episode.id)
+    episode = _episode_or_404(session, episode_id, scope)
+    records = dist_service.list_distributions(session, episode.id, org_id=scope.org_id, site_id=scope.site_id)
     return [DistributionOut.model_validate(record) for record in records]
 
 
@@ -59,9 +95,10 @@ def upsert_distribution(
     body: DistributionUpsertBody,
     session: Session = Depends(get_db),
     actor: str = Depends(current_actor),
+    scope: TenantScope = Depends(current_scope),
 ) -> DistributionOut:
     """Upsert one platform record; invalid https or non-whitelisted host yields 422."""
-    episode = _episode_or_404(session, episode_id)
+    episode = _episode_or_404(session, episode_id, scope)
     try:
         payload = parse_upsert(platform, body)
     except ValidationError as exc:
@@ -76,10 +113,11 @@ def upsert_distribution(
 def takedown_episode(
     episode_id: str,
     session: Session = Depends(get_db),
-    actor: str = Query("podcast-ops"),
+    actor: str = Depends(current_actor),
+    scope: TenantScope = Depends(current_scope),
 ) -> dict:
     """Take the episode down: live records become pending_takedown with tasks."""
-    episode = _episode_or_404(session, episode_id)
+    episode = _episode_or_404(session, episode_id, scope)
     tasks = takedown_service.takedown_episode(session, episode, actor)
     session.commit()
     return {"episode_id": episode.id, "count": len(tasks), "tasks": [task.title for task in tasks]}
@@ -90,11 +128,12 @@ def confirm_takedown(
     episode_id: str,
     platform: Platform,
     session: Session = Depends(get_db),
-    actor: str = Query("podcast-ops"),
+    actor: str = Depends(current_actor),
+    scope: TenantScope = Depends(current_scope),
 ) -> DistributionOut:
     """Employee confirms the external takedown and the record becomes taken_down."""
-    episode = _episode_or_404(session, episode_id)
-    record = dist_service.get_distribution(session, episode.id, platform)
+    episode = _episode_or_404(session, episode_id, scope)
+    record = dist_service.get_distribution(session, episode.id, platform, org_id=scope.org_id, site_id=scope.site_id)
     if record is None:
         raise HTTPException(status_code=404, detail="distribution record not found")
     takedown_service.confirm_takedown(session, record, actor)
@@ -103,10 +142,14 @@ def confirm_takedown(
 
 
 @router.get("/mini/podcast/episodes/{episode_id}/external-links", response_model=list[ExternalLinkOut])
-def external_links(episode_id: str, session: Session = Depends(get_db)) -> list[ExternalLinkOut]:
+def external_links(
+    episode_id: str,
+    session: Session = Depends(get_db),
+    scope: TenantScope = Depends(current_scope),
+) -> list[ExternalLinkOut]:
     """Mini-program episode detail external_links: live records only."""
-    _episode_or_404(session, episode_id)
-    links = links_service.get_live_external_links(session, episode_id)
+    episode = _episode_or_404(session, episode_id, scope)
+    links = links_service.get_live_external_links(session, episode.id, org_id=scope.org_id, site_id=scope.site_id)
     return [ExternalLinkOut.model_validate(link) for link in links]
 
 
@@ -115,9 +158,12 @@ def stale_submitted(
     now: datetime | None = Query(None),
     days: int = Query(7, ge=0, le=3650),
     session: Session = Depends(get_db),
+    scope: TenantScope = Depends(current_scope),
 ) -> list[StaleRecordOut]:
     """Records submitted for more than the given days and still not live."""
-    records = reminders.stale_submitted(session, now=now, days=days)
+    records = reminders.stale_submitted(
+        session, now=now, days=days, org_id=scope.org_id, site_id=scope.site_id
+    )
     return [
         StaleRecordOut.model_validate({
             "episode_id": record.episode_id,
