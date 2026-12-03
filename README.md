@@ -1,0 +1,157 @@
+# Podcast Distribution API (ClawHunt 2750 / S6-POD-034)
+
+Backend service for a membership-space platform that records how each podcast
+episode is distributed to external platforms and backfills the listening links
+shown on the mini-program episode detail page.
+
+## Stack
+
+- Python 3.11, FastAPI, SQLAlchemy 2.0 (Mapped / mapped_column), Alembic, Pydantic 2
+- PostgreSQL 16 as the production database, SQLite for the offline test run
+- psycopg 3, PyYAML, pytest
+
+## Project layout
+
+```
+alembic/                     Alembic environment and migrations
+alembic.ini                  Alembic configuration (URL comes from env at runtime)
+app/config.py                Environment + whitelist loading
+app/db.py                    Engine, session factory, schema initialisation
+app/models.py                Episode, DistributionRecord, TakedownTodo
+app/schemas.py               Pydantic bodies/responses and the external_url validator
+app/timeutil.py              Timezone normalisation helpers
+app/services/                distributions, takedown, external_links, reminders
+app/routers/podcast.py       HTTP endpoints
+app/tasks/weekly_reminder.py Weekly Monday reminder task
+config/podcast_platforms.yaml   External-platform domain whitelist
+tests/                       Unit and integration tests
+```
+
+## Configuration
+
+Secrets and deployment-specific values are read from the environment only. No
+credential, host or key is committed to the repository.
+
+- PODCAST_DATABASE_URL (or DATABASE_URL): SQLAlchemy connection URL. When
+  neither is set the app falls back to a local SQLite file for development.
+- PODCAST_PLATFORMS_CONFIG: path to the platform whitelist YAML. Defaults to
+  config/podcast_platforms.yaml.
+- PODCAST_DEFAULT_OWNER: assignee used when a takedown todo has no episode
+  owner yet.
+
+The external-platform domain whitelist lives in
+config/podcast_platforms.yaml:
+
+```yaml
+platforms:
+  xiaoyuzhou:
+    allowed_domains:
+      - xiaoyuzhoufm.com
+  ximalaya:
+    allowed_domains:
+      - ximalaya.com
+  apple_podcasts:
+    allowed_domains:
+      - podcasts.apple.com
+  other:
+    allowed_domains:
+      - example-podcast.example
+```
+
+external_url must use the https scheme and its host must match an allowed
+domain of the target platform (exact match or subdomain). Anything else is
+rejected with HTTP 422. Editing the YAML file changes the whitelist without any
+code change.
+
+## Database
+
+Apply migrations with Alembic:
+
+```bash
+python -m alembic upgrade head
+```
+
+The initial revision 0001_create_podcast_distribution creates episodes,
+distribution_records and takedown_todos, including the unique constraint on
+(episode_id, platform).
+
+Enum columns are declared with native_enum=False (VARCHAR plus a CHECK
+constraint) so one revision applies to both PostgreSQL 16 and SQLite. Every
+business table carries id (UUID string), org_id, site_id, created_at,
+created_by, updated_at and deleted_at; soft delete is enforced by filtering on
+deleted_at IS NULL in every query.
+
+The test suite runs on SQLite by default, so no external service is required.
+PostgreSQL 16 is optional for the tests but is the intended production target.
+The migration was verified against a real PostgreSQL 16.16 instance: alembic
+upgrade head, alembic downgrade base and alembic upgrade head all succeeded,
+and the CHECK constraints were read back from pg_constraint. See
+docs/EVIDENCE.md.
+
+## API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | /api/admin/podcast/episodes/{id}/distributions | List the episode's platform records, ordered by platform |
+| PUT | /api/admin/podcast/episodes/{id}/distributions/{platform} | Upsert one record (status, external_url, note, live_at, submitted_at) |
+| POST | /api/admin/podcast/episodes/{id}/takedown | Take the episode down: live records become pending_takedown and open todos |
+| POST | /api/admin/podcast/episodes/{id}/distributions/{platform}/confirm-takedown | Employee confirms the external takedown; the record becomes taken_down |
+| GET | /api/mini/podcast/episodes/{id}/external-links | Mini-program episode detail external_links: live records only |
+| GET | /api/admin/podcast/distributions/stale-submitted | Records submitted for more than 7 days and still not live |
+| GET | /health | Liveness probe |
+
+The upsert is keyed on (episode_id, platform): a repeated PUT for the same
+platform updates the existing row instead of creating a second one.
+Validation failures (non-https URL, host outside the platform whitelist,
+unknown status, unknown platform path) are reported as HTTP 422 with a JSON
+detail body.
+
+## Takedown workflow
+
+1. An episode is taken down. Every live record of that episode moves to
+   pending_takedown, and one 去外部平台下架 in-app todo is created per
+   record. The episode itself becomes taken_down.
+2. The responsible employee confirms the takedown on each platform. The record
+   moves to taken_down and its todo is marked done.
+3. Mini-program external_links only ever exposes live records, so after the
+   cascade the links disappear from the episode detail page.
+
+The in-app todo service is modelled with the takedown_todos table and is a
+stub: rows are persisted by the service so the workflow is testable. The
+integration point to replace the stub with the real in-app todo service is
+app/services/takedown.py (takedown_episode and confirm_takedown).
+
+## Weekly reminder
+
+app/tasks/weekly_reminder.py is meant to run on Mondays. It lists distribution
+records whose status is submitted and whose submitted_at is older than 7 days
+(the threshold is configurable). The reference time is injectable so the rule
+is unit testable without waiting for a real Monday.
+
+## Tests
+
+```bash
+python -m pytest
+```
+
+The suite covers the three acceptance criteria:
+
+- tests/test_validation.py: non-https URL and host outside the whitelist both
+  return 422; whitelist matching is per platform; a valid whitelisted https URL
+  is accepted.
+- tests/test_takedown_integration.py: the takedown cascade moves live records
+  to pending_takedown, opens the todos, and confirmation moves the record to
+  taken_down and closes the todo.
+- tests/test_external_links.py: external_links contains only live records and
+  is empty after the takedown cascade.
+
+All data used in tests is fictional.
+
+## Boundaries
+
+- The in-app todo store is a persisted stub, not a live IM or task-board
+  integration.
+- Authentication and per-organization authorization are outside the scope of
+  this order; endpoints are admin-facing.
+- Money amounts are not part of this feature, so no amount column exists; the
+  integer-cents convention is noted for future monetary tables.

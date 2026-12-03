@@ -1,0 +1,94 @@
+# Evidence log
+
+Offline-checkable evidence for order 2750 (S6-POD-034). Every command below is
+reproducible from the repository root.
+
+## 1. Test run
+
+Command: python -m pytest (testpaths=tests, pythonpath=.)
+
+Raw tail:
+
+```
+................                                                         [100%]
+============================== warnings summary ==============================
+C:\Users\Administrator\.venvs\hf-bgm\Lib\site-packages\starlette\testclient.py:40
+  C:\Users\Administrator\.venvs\hf-bgm\Lib\site-packages\starlette\testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+16 passed, 1 warning in 0.45s
+```
+
+Coverage of the three acceptance criteria:
+
+- AC1 (422 on a bad external_url): tests/test_validation.py covers a non-https
+  URL, a host outside the platform whitelist, and a per-platform mismatch,
+  plus a valid whitelisted https URL for contrast.
+- AC2 (takedown cascade and todo): tests/test_takedown_integration.py asserts
+  the live records move to pending_takedown, two todos are opened, and
+  confirmation marks the record taken_down and the todo done.
+- AC3 (external_links only live): tests/test_external_links.py asserts only the
+  live record appears and the list is empty after the takedown cascade.
+
+## 2. Migration against PostgreSQL 16
+
+Environment: PostgreSQL 16.16 (pgvector 0.8.7 available), psycopg 3.
+The database URL is supplied through the PODCAST_DATABASE_URL environment
+variable at run time; no URL or credential is stored in the repository.
+
+Commands and raw output:
+
+```
+$ python -m alembic upgrade head
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_create_podcast_distribution, create podcast distribution tables
+
+$ python -m alembic downgrade base
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 0001_create_podcast_distribution -> , create podcast distribution tables
+
+$ python -m alembic upgrade head
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_create_podcast_distribution, create podcast distribution tables
+```
+
+Schema read-back after upgrade head: tables episodes, distribution_records,
+takedown_todos and alembic_version; alembic_version = 0001_create_podcast_distribution.
+The episodes and distribution_records tables both expose the updated_by column.
+
+CHECK constraints read back from pg_constraint:
+
+```
+platform_enum -> CHECK ((platform)::text = ANY (ARRAY['xiaoyuzhou', 'ximalaya', 'apple_podcasts', 'other']))
+distribution_status_enum -> CHECK ((status)::text = ANY (ARRAY['not_submitted', 'submitted', 'live', 'rejected', 'pending_takedown', 'taken_down']))
+episode_status_enum -> CHECK ((status)::text = ANY (ARRAY['published', 'taken_down']))
+todo_status_enum -> CHECK ((status)::text = ANY (ARRAY['open', 'done']))
+```
+
+## 3. Key implementation points
+
+- app/schemas.py DistributionUpsert.validate_external_url requires https and
+  consults get_platform_whitelists(); the router maps the resulting
+  ValidationError to HTTP 422.
+- app/services/takedown.py takes the episode down: live records become
+  pending_takedown, one 去外部平台下架 todo is created per record, and the
+  episode becomes taken_down; confirm_takedown then moves the record to
+  taken_down and closes the todo.
+- app/services/distributions.py get_live_external_links filters on
+  status == live and deleted_at IS NULL, which is what feeds the mini-program
+  external_links endpoint.
+- app/services/reminders.py stale_submitted keeps status == submitted and
+  submitted_at older than the configured number of days; the reference time
+  is injectable.
+
+## 4. Boundaries
+
+- The in-app todo service is a persisted stub (takedown_todos table); see
+  README.md for the integration point.
+- PostgreSQL 16 is the production target and was used to verify the migration;
+  the test suite itself uses SQLite and needs no external service.
+- All data used in tests is fictional.
