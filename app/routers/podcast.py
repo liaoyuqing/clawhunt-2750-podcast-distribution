@@ -1,6 +1,7 @@
 """Podcast distribution routes: admin listing/upsert, takedown, links, reminders."""
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -34,6 +35,19 @@ class TenantScope:
     site_id: str | None
 
 
+def _principal_required() -> bool:
+    """Whether the placeholder identity headers are mandatory.
+
+    The flag is read from the environment on every request so a deployment can
+    switch the service to fail-closed without a code change. It is off by
+    default so the local test run and the single-tenant development setup need
+    no headers, and it is the switch to turn on before the service is reachable
+    from anywhere untrusted, until S2-IAM supplies real principals.
+    """
+    raw = (os.environ.get("PODCAST_REQUIRE_PRINCIPAL") or "").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
 def current_actor(x_actor: str | None = Header(None, alias="X-Actor")) -> str:
     """Placeholder identity seam for the S2-IAM order.
 
@@ -43,7 +57,12 @@ def current_actor(x_actor: str | None = Header(None, alias="X-Actor")) -> str:
     integrated this dependency becomes the single place to read the principal
     resolved from the access token instead of the header.
     """
-    return (x_actor or "").strip() or "podcast-ops"
+    actor = (x_actor or "").strip()
+    if actor:
+        return actor
+    if _principal_required():
+        raise HTTPException(status_code=401, detail="X-Actor header is required")
+    return "podcast-ops"
 
 
 def current_scope(
@@ -61,6 +80,9 @@ def current_scope(
     """
     org_id = (x_org_id or "").strip() or None
     site_id = (x_site_id or "").strip() or None
+    if _principal_required() and org_id is None:
+        # Fail closed: an unauthenticated caller must never read across tenants.
+        raise HTTPException(status_code=401, detail="X-Org-Id header is required")
     return TenantScope(org_id=org_id, site_id=site_id)
 
 

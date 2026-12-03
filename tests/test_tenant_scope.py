@@ -92,3 +92,30 @@ def test_upsert_does_not_cross_org(client, session):
         select(DistributionRecord).where(DistributionRecord.episode_id == other.id)
     ).scalars().all()
     assert rows == []
+
+def test_missing_identity_is_rejected_when_principal_is_required(client, session, monkeypatch):
+    monkeypatch.setenv("PODCAST_REQUIRE_PRINCIPAL", "1")
+    episode = _episode(session, "org-a", "Own episode")
+
+    no_tenant = client.get(ADMIN.format(episode_id=episode.id))
+    assert no_tenant.status_code == 401
+
+    no_actor = client.put(
+        f"{ADMIN.format(episode_id=episode.id)}/xiaoyuzhou",
+        headers={"X-Org-Id": "org-a"},
+        json={"status": "live", "external_url": "https://www.xiaoyuzhoufm.com/p/1"},
+    )
+    assert no_actor.status_code == 401
+
+
+def test_identity_headers_are_enough_when_principal_is_required(client, session, monkeypatch):
+    monkeypatch.setenv("PODCAST_REQUIRE_PRINCIPAL", "1")
+    episode = _episode(session, "org-a", "Own episode")
+
+    response = client.put(
+        f"{ADMIN.format(episode_id=episode.id)}/xiaoyuzhou",
+        headers={"X-Org-Id": "org-a", "X-Site-Id": "site-demo", "X-Actor": "emp-1"},
+        json={"status": "live", "external_url": "https://www.xiaoyuzhoufm.com/p/1"},
+    )
+    assert response.status_code == 200
+    assert response.json()["updated_by"] == "emp-1"

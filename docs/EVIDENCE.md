@@ -10,14 +10,14 @@ Command: python -m pytest (testpaths=tests, pythonpath=.)
 Raw tail:
 
 ```
-...........................                                              [100%]
+.............................                                            [100%]
 ============================== warnings summary ==============================
 C:\Users\Administrator\.venvs\hf-bgm\Lib\site-packages\starlette\testclient.py:40
   C:\Users\Administrator\.venvs\hf-bgm\Lib\site-packages\starlette\testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-27 passed, 1 warning in 0.82s
+29 passed, 1 warning in 1.18s
 ```
 
 Coverage of the three acceptance criteria:
@@ -109,6 +109,12 @@ task_status_enum -> CHECK ((status)::text = ANY (ARRAY['open', 'done']))
 - tests/test_tenant_scope.py covers the tenant rules end to end: a cross-org read
   is 404, a cross-org upsert is 404 and writes no row, a same-org read returns
   its own record, and stale-submitted only lists the caller's org.
+- The header identity is a trust boundary, so app/routers/podcast.py reads
+  PODCAST_REQUIRE_PRINCIPAL on every request: when it is 1/true/yes/on, a request
+  without X-Actor or without X-Org-Id is rejected with 401 instead of falling
+  back to the service identity and the unscoped list. That is the fail-closed
+  switch to set before the service is reachable from an untrusted network; the
+  default is off so the local test run needs no headers.
 
 ## 4. Boundaries
 

@@ -38,6 +38,8 @@ credential, host or key is committed to the repository.
   config/podcast_platforms.yaml.
 - PODCAST_DEFAULT_OWNER: assignee used when a takedown task has no episode
   owner yet.
+- PODCAST_REQUIRE_PRINCIPAL: 1/true/yes/on makes the X-Actor and X-Org-Id headers
+  mandatory (401 when absent). Off by default; see the seam section.
 
 The external-platform domain whitelist lives in
 config/podcast_platforms.yaml:
@@ -167,11 +169,13 @@ The suite covers the three acceptance criteria:
 - tests/test_external_links.py: external_links contains only live records and
   is empty after the takedown cascade.
 - tests/test_tenant_scope.py: a cross-org read and a cross-org write both return
-  404 without writing a row, a same-org read sees its own records, and the
-  stale-submitted reminder list is filtered by org.
+  404 without writing a row, a same-org read sees its own records, the
+  stale-submitted reminder list is filtered by org, and with
+  PODCAST_REQUIRE_PRINCIPAL=1 a request without identity headers is 401 while a
+  request with them succeeds.
 
-The suite has 27 tests: 10 in test_validation.py, 5 in test_distribution_api.py,
-4 in test_tenant_scope.py, 3 in test_weekly_reminder.py, 2 in
+The suite has 29 tests: 10 in test_validation.py, 6 in test_tenant_scope.py,
+5 in test_distribution_api.py, 3 in test_weekly_reminder.py, 2 in
 test_takedown_integration.py, 2 in test_external_links.py and 1 in
 test_concurrent_upsert.py. All data used in tests is fictional.
 
@@ -193,6 +197,13 @@ Two dependencies in app/routers/podcast.py carry the seam:
 When S2-IAM is integrated, these two dependencies are replaced by a lookup of
 the principal (and of its tenant) resolved from the access token; the routes and
 the service layer do not change.
+
+Until then the headers are a trust boundary, so the service can be switched to
+fail closed: with PODCAST_REQUIRE_PRINCIPAL=1 a request without X-Actor, or
+without X-Org-Id, is rejected with 401 instead of falling back to the service
+identity and the unscoped list. Set that variable before exposing the service
+outside the trusted network; it is off by default so the local test run and the
+single-tenant development setup work without headers.
 
 ## Tenant isolation
 
