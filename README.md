@@ -149,7 +149,8 @@ The suite covers the three acceptance criteria:
 
 - tests/test_validation.py: non-https URL and host outside the whitelist both
   return 422; whitelist matching is per platform; a valid whitelisted https URL
-  is accepted.
+  is accepted; a percent-encoded host, a userinfo host and a non-443 port are
+  rejected.
 - tests/test_takedown_integration.py: the takedown cascade moves live records
   to pending_takedown, opens the tasks, and confirmation moves the record to
   taken_down and closes the task.

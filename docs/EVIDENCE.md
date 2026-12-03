@@ -10,21 +10,22 @@ Command: python -m pytest (testpaths=tests, pythonpath=.)
 Raw tail:
 
 ```
-................                                                         [100%]
+..................                                                       [100%]
 ============================== warnings summary ==============================
 C:\Users\Administrator\.venvs\hf-bgm\Lib\site-packages\starlette\testclient.py:40
   C:\Users\Administrator\.venvs\hf-bgm\Lib\site-packages\starlette\testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-16 passed, 1 warning in 0.46s
+18 passed, 1 warning in 0.45s
 ```
 
 Coverage of the three acceptance criteria:
 
 - AC1 (422 on a bad external_url): tests/test_validation.py covers a non-https
-  URL, a host outside the platform whitelist, and a per-platform mismatch,
-  plus a valid whitelisted https URL for contrast.
+  URL, a host outside the platform whitelist, a per-platform mismatch, a
+  percent-encoded host, a userinfo host and a non-443 port, plus a valid
+  whitelisted https URL for contrast.
 - AC2 (takedown cascade and task): tests/test_takedown_integration.py asserts
   the live records move to pending_takedown, two tasks are opened, and
   confirmation marks the record taken_down and the task done.

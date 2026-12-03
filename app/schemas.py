@@ -18,6 +18,12 @@ def is_https_url(value: str) -> bool:
         return False
     if parsed.username or parsed.password:
         return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if port not in (None, 443):
+        return False
     return normalize_host(parsed.hostname or "") != ""
 
 

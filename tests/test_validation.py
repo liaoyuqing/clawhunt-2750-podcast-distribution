@@ -39,3 +39,16 @@ def test_valid_whitelisted_https_url_accepted(client, episode):
 def test_unknown_status_returns_422(client, episode):
     response = _put(client, episode.id, "ximalaya", {"status": "unknown_state"})
     assert response.status_code == 422
+
+def test_percent_encoded_host_is_rejected(client, episode):
+    # An encoded host must not be decoded into a whitelisted domain.
+    response = _put(client, episode.id, "ximalaya", {"status": "live", "external_url": "https://www%2Eximalaya%2Ecom/x/1"})
+    assert response.status_code == 422
+
+
+def test_userinfo_and_port_hosts_are_rejected(client, episode):
+    # A whitelisted domain used as userinfo or with an extra port is not accepted.
+    userinfo = _put(client, episode.id, "ximalaya", {"status": "live", "external_url": "https://www.ximalaya.com@evil.example.org/x/1"})
+    assert userinfo.status_code == 422
+    port = _put(client, episode.id, "ximalaya", {"status": "live", "external_url": "https://www.ximalaya.com:8443/x/1"})
+    assert port.status_code == 422
