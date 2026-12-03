@@ -15,16 +15,16 @@ def test_list_distributions_empty(client, episode):
 
 
 def test_list_distributions_sorted_by_platform(client, episode):
-    _put(client, episode.id, "ximalaya", {"status": "submitted"})
-    _put(client, episode.id, "xiaoyuzhou", {"status": "submitted"})
-    _put(client, episode.id, "other", {"status": "submitted"})
+    _put(client, episode.id, "ximalaya", {"status": "submitted", "external_url": "https://www.ximalaya.com/x/1"})
+    _put(client, episode.id, "xiaoyuzhou", {"status": "submitted", "external_url": "https://www.xiaoyuzhoufm.com/p/1"})
+    _put(client, episode.id, "other", {"status": "not_submitted"})
     response = client.get(URL.format(episode_id=episode.id))
     assert response.status_code == 200
     assert [item["platform"] for item in response.json()] == ["xiaoyuzhou", "ximalaya", "other"]
 
 
 def test_upsert_updates_same_record(client, episode):
-    _put(client, episode.id, "ximalaya", {"status": "submitted", "submitted_at": "2026-11-01T10:00:00Z"})
+    _put(client, episode.id, "ximalaya", {"status": "submitted", "external_url": "https://www.ximalaya.com/x/1", "submitted_at": "2026-11-01T10:00:00Z"})
     response = _put(client, episode.id, "ximalaya", {"status": "live", "external_url": "https://www.ximalaya.com/x/1", "live_at": "2026-11-03T10:00:00Z"})
     assert response.status_code == 200
     assert response.json()["status"] == "live"

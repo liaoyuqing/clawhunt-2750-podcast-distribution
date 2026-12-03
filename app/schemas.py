@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from .config import get_platform_whitelists, normalize_host
 from .models import DistributionStatus, Platform
@@ -27,6 +27,11 @@ def is_https_url(value: str) -> bool:
     return normalize_host(parsed.hostname or "") != ""
 
 
+URL_REQUIRED_STATUSES = (DistributionStatus.submitted, DistributionStatus.live)
+
+URL_REQUIRED_MESSAGE = "external_url is required when status is submitted or live"
+
+
 class DistributionUpsertBody(BaseModel):
     status: DistributionStatus
     external_url: str | None = None
@@ -45,11 +50,25 @@ class DistributionUpsert(BaseModel):
     live_at: datetime | None = None
     updated_by: str | None = None
 
+    @model_validator(mode="after")
+    def require_external_url_for_published_statuses(self) -> "DistributionUpsert":
+        """A submitted or live record must carry a listening link.
+
+        An empty value would otherwise slip past the field validator (it skips
+        None) and store a published record with no link at all. Statuses that
+        have no valid listening link yet stay permitted to omit it.
+        """
+        if self.status in URL_REQUIRED_STATUSES and not (self.external_url or "").strip():
+            raise ValueError(URL_REQUIRED_MESSAGE)
+        return self
+
     @field_validator("external_url")
     @classmethod
     def validate_external_url(cls, value: str | None, info: ValidationInfo) -> str | None:
-        if value is None:
-            return value
+        # An empty string means "no link", the same as an omitted field; the
+        # model validator below then decides whether that is allowed.
+        if value is None or not value.strip():
+            return None
         if not is_https_url(value):
             raise ValueError("external_url must use the https scheme")
         platform = info.data.get("platform")

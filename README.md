@@ -114,6 +114,13 @@ Validation failures (non-https URL, host outside the platform whitelist,
 unknown status, unknown platform path) are reported as HTTP 422 with a JSON
 detail body.
 
+external_url is mandatory for status submitted and live: a published record
+must carry a listening link, so omitting it (or sending an empty string) is a
+422 with reason "external_url is required when status is submitted or live".
+Statuses that have no listening link yet (not_submitted, rejected,
+pending_takedown, taken_down) may omit it, and an empty string is stored as
+NULL so the column never holds "".
+
 ## Takedown workflow
 
 1. An episode is taken down. Every live record of that episode moves to

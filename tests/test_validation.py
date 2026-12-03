@@ -52,3 +52,22 @@ def test_userinfo_and_port_hosts_are_rejected(client, episode):
     assert userinfo.status_code == 422
     port = _put(client, episode.id, "ximalaya", {"status": "live", "external_url": "https://www.ximalaya.com:8443/x/1"})
     assert port.status_code == 422
+
+def test_missing_external_url_when_live_returns_422(client, episode):
+    response = _put(client, episode.id, "ximalaya", {"status": "live"})
+    assert response.status_code == 422
+    assert "external_url is required" in str(response.json())
+
+
+def test_missing_external_url_when_submitted_returns_422(client, episode):
+    response = _put(client, episode.id, "apple_podcasts", {"status": "submitted"})
+    assert response.status_code == 422
+    assert "external_url is required" in str(response.json())
+
+
+def test_empty_external_url_allowed_when_not_submitted(client, episode):
+    response = _put(client, episode.id, "other", {"status": "not_submitted"})
+    assert response.status_code == 200
+    assert response.json()["external_url"] is None
+    rejected = _put(client, episode.id, "xiaoyuzhou", {"status": "rejected", "external_url": ""})
+    assert rejected.status_code == 200
