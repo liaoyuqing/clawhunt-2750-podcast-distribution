@@ -21,23 +21,45 @@ def _load_yaml(path: Path) -> dict:
         return yaml.safe_load(handle) or {}
 
 
-class PlatformWhitelist:
-    """Allowed domains for one platform: exact match or subdomain."""
+def normalize_host(host: str) -> str:
+    """Return a comparable host name, or "" when the host is not usable.
 
-    def __init__(self, domains) -> None:
+    Percent-encoded, userinfo-bearing, port-bearing and otherwise obfuscated
+    hosts are rejected outright, so encoded or double-encoded names cannot slip
+    past the whitelist.
+    """
+    raw = (host or "").strip().lower()
+    if not raw:
+        return ""
+    if any(token in raw for token in ("%", "@", ":", "/")):
+        return ""
+    try:
+        return raw.encode("idna").decode("ascii").rstrip(".")
+    except (UnicodeError, ValueError):
+        return ""
+
+
+class PlatformWhitelist:
+    """Allowed domains for one platform: exact match, plus subdomains when the
+    platform explicitly opts in through the allow_subdomains flag."""
+
+    def __init__(self, domains, allow_subdomains: bool = True) -> None:
         self.domains = tuple(sorted({d.strip().lower() for d in (domains or []) if d and d.strip()}))
+        self.allow_subdomains = bool(allow_subdomains)
 
     def allows(self, host: str) -> bool:
-        host = (host or "").strip().lower().rstrip(".")
+        host = normalize_host(host)
         if not host:
             return False
         for domain in self.domains:
-            if host == domain or host.endswith("." + domain):
+            if host == domain:
+                return True
+            if self.allow_subdomains and host.endswith("." + domain):
                 return True
         return False
 
     def __repr__(self) -> str:
-        return f"PlatformWhitelist({self.domains!r})"
+        return f"PlatformWhitelist({self.domains!r}, subdomains={self.allow_subdomains})"
 
 
 def load_platform_whitelists(path: Path | None = None) -> dict[str, PlatformWhitelist]:
@@ -46,8 +68,13 @@ def load_platform_whitelists(path: Path | None = None) -> dict[str, PlatformWhit
     platforms = raw.get("platforms") or {}
     result: dict[str, PlatformWhitelist] = {}
     for platform, entry in platforms.items():
-        domains = entry.get("allowed_domains") if isinstance(entry, dict) else entry
-        result[str(platform)] = PlatformWhitelist(domains or [])
+        if isinstance(entry, dict):
+            domains = entry.get("allowed_domains") or []
+            allow_subdomains = entry.get("allow_subdomains", True)
+        else:
+            domains = entry
+            allow_subdomains = True
+        result[str(platform)] = PlatformWhitelist(domains or [], allow_subdomains=allow_subdomains)
     return result
 
 

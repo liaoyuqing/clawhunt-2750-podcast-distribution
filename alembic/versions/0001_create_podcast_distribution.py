@@ -4,7 +4,7 @@ Revision ID: 0001_create_podcast_distribution
 Revises:
 Create Date: 2026-12-03
 
-Creates episodes, distribution_records and takedown_todos. Enum columns are
+Creates episodes, distribution_records and takedown_tasks. Enum columns are
 declared with native_enum=False (VARCHAR + CHECK) so one revision applies to
 both PostgreSQL and SQLite.
 """
@@ -63,7 +63,7 @@ def upgrade() -> None:
     op.create_index("ix_distribution_records_org_site", "distribution_records", ["org_id", "site_id"])
 
     op.create_table(
-        "takedown_todos",
+        "takedown_tasks",
         sa.Column("id", sa.String(length=36), nullable=False),
         sa.Column("org_id", sa.String(length=64), nullable=False),
         sa.Column("site_id", sa.String(length=64), nullable=False),
@@ -71,19 +71,19 @@ def upgrade() -> None:
         sa.Column("distribution_record_id", sa.String(length=36), nullable=False),
         sa.Column("title", sa.String(length=255), nullable=False),
         sa.Column("assignee", sa.String(length=64), nullable=False),
-        sa.Column("status", _enum("todo_status_enum", ["open", "done"]), nullable=False),
+        sa.Column("status", _enum("task_status_enum", ["open", "done"]), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("created_by", sa.String(length=64), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_takedown_todos_org_site", "takedown_todos", ["org_id", "site_id"])
+    op.create_index("ix_takedown_tasks_org_site", "takedown_tasks", ["org_id", "site_id"])
 
 
 def downgrade() -> None:
-    op.drop_index("ix_takedown_todos_org_site", table_name="takedown_todos")
-    op.drop_table("takedown_todos")
+    op.drop_index("ix_takedown_tasks_org_site", table_name="takedown_tasks")
+    op.drop_table("takedown_tasks")
     op.drop_index("ix_distribution_records_org_site", table_name="distribution_records")
     op.drop_table("distribution_records")
     op.drop_index("ix_episodes_org_site", table_name="episodes")

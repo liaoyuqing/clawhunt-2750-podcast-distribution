@@ -65,11 +65,11 @@ def takedown_episode(
     session: Session = Depends(get_db),
     actor: str = Query("podcast-ops"),
 ) -> dict:
-    """Take the episode down: live records become pending_takedown with todos."""
+    """Take the episode down: live records become pending_takedown with tasks."""
     episode = _episode_or_404(session, episode_id)
-    todos = takedown_service.takedown_episode(session, episode, actor)
+    tasks = takedown_service.takedown_episode(session, episode, actor)
     session.commit()
-    return {"episode_id": episode.id, "count": len(todos), "todos": [todo.title for todo in todos]}
+    return {"episode_id": episode.id, "count": len(tasks), "tasks": [task.title for task in tasks]}
 
 
 @router.post("/admin/podcast/episodes/{episode_id}/distributions/{platform}/confirm-takedown", response_model=DistributionOut)

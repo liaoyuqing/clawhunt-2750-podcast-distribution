@@ -54,7 +54,7 @@ class EpisodeStatus(str, enum.Enum):
     taken_down = "taken_down"
 
 
-class TodoStatus(str, enum.Enum):
+class TaskStatus(str, enum.Enum):
     open = "open"
     done = "done"
 
@@ -99,9 +99,9 @@ class DistributionRecord(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
-class TakedownTodo(Base):
-    __tablename__ = "takedown_todos"
-    __table_args__ = (Index("ix_takedown_todos_org_site", "org_id", "site_id"),)
+class TakedownTask(Base):
+    __tablename__ = "takedown_tasks"
+    __table_args__ = (Index("ix_takedown_tasks_org_site", "org_id", "site_id"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -110,7 +110,7 @@ class TakedownTodo(Base):
     distribution_record_id: Mapped[str] = mapped_column(String(36), nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     assignee: Mapped[str] = mapped_column(String(64), nullable=False)
-    status: Mapped[TodoStatus] = mapped_column(enum_column(TodoStatus, "todo_status_enum"), nullable=False, default=TodoStatus.open)
+    status: Mapped[TaskStatus] = mapped_column(enum_column(TaskStatus, "task_status_enum"), nullable=False, default=TaskStatus.open)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
     created_by: Mapped[str] = mapped_column(String(64), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow)

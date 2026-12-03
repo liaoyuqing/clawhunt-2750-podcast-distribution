@@ -1,18 +1,24 @@
 # Podcast external-platform domain whitelists.
-# external_url must be https and its host must match an allowed domain
-# (exact match or subdomain) for the target platform.
-# Edit this file (or point PODCAST_PLATFORMS_CONFIG at another one) to change
-# the whitelist; no code change is required.
+# external_url must be https and its host must match an allowed domain for the
+# target platform. Subdomain matching is explicit: set allow_subdomains to
+# false to accept only the exact listed domain. Percent-encoded, userinfo or
+# port-bearing hosts are always rejected by the validator. Edit this file (or
+# point PODCAST_PLATFORMS_CONFIG at another one) to change the whitelist; no
+# code change is required.
 platforms:
   xiaoyuzhou:
     allowed_domains:
       - xiaoyuzhoufm.com
+    allow_subdomains: true
   ximalaya:
     allowed_domains:
       - ximalaya.com
+    allow_subdomains: true
   apple_podcasts:
     allowed_domains:
       - podcasts.apple.com
+    allow_subdomains: true
   other:
     allowed_domains:
       - example-podcast.example
+    allow_subdomains: true

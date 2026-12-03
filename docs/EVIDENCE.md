@@ -17,7 +17,7 @@ C:\Users\Administrator\.venvs\hf-bgm\Lib\site-packages\starlette\testclient.py:4
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-16 passed, 1 warning in 0.45s
+16 passed, 1 warning in 0.46s
 ```
 
 Coverage of the three acceptance criteria:
@@ -25,9 +25,9 @@ Coverage of the three acceptance criteria:
 - AC1 (422 on a bad external_url): tests/test_validation.py covers a non-https
   URL, a host outside the platform whitelist, and a per-platform mismatch,
   plus a valid whitelisted https URL for contrast.
-- AC2 (takedown cascade and todo): tests/test_takedown_integration.py asserts
-  the live records move to pending_takedown, two todos are opened, and
-  confirmation marks the record taken_down and the todo done.
+- AC2 (takedown cascade and task): tests/test_takedown_integration.py asserts
+  the live records move to pending_takedown, two tasks are opened, and
+  confirmation marks the record taken_down and the task done.
 - AC3 (external_links only live): tests/test_external_links.py asserts only the
   live record appears and the list is empty after the takedown cascade.
 
@@ -57,7 +57,7 @@ INFO  [alembic.runtime.migration] Running upgrade  -> 0001_create_podcast_distri
 ```
 
 Schema read-back after upgrade head: tables episodes, distribution_records,
-takedown_todos and alembic_version; alembic_version = 0001_create_podcast_distribution.
+takedown_tasks and alembic_version; alembic_version = 0001_create_podcast_distribution.
 The episodes and distribution_records tables both expose the updated_by column.
 
 CHECK constraints read back from pg_constraint:
@@ -66,18 +66,22 @@ CHECK constraints read back from pg_constraint:
 platform_enum -> CHECK ((platform)::text = ANY (ARRAY['xiaoyuzhou', 'ximalaya', 'apple_podcasts', 'other']))
 distribution_status_enum -> CHECK ((status)::text = ANY (ARRAY['not_submitted', 'submitted', 'live', 'rejected', 'pending_takedown', 'taken_down']))
 episode_status_enum -> CHECK ((status)::text = ANY (ARRAY['published', 'taken_down']))
-todo_status_enum -> CHECK ((status)::text = ANY (ARRAY['open', 'done']))
+task_status_enum -> CHECK ((status)::text = ANY (ARRAY['open', 'done']))
 ```
 
 ## 3. Key implementation points
 
 - app/schemas.py DistributionUpsert.validate_external_url requires https and
-  consults get_platform_whitelists(); the router maps the resulting
-  ValidationError to HTTP 422.
+  consults get_platform_whitelists(); app/schemas.py parse_upsert injects the
+  platform taken from the PUT path into DistributionUpsert.model_validate, and
+  the router maps the resulting ValidationError to HTTP 422.
+- app/config.py normalize_host rejects percent-encoded, userinfo, port and
+  path-separator hosts before the whitelist match; subdomain matching is
+  opt-in through the allow_subdomains flag in the YAML file.
 - app/services/takedown.py takes the episode down: live records become
-  pending_takedown, one 去外部平台下架 todo is created per record, and the
+  pending_takedown, one 去外部平台下架 task is created per record, and the
   episode becomes taken_down; confirm_takedown then moves the record to
-  taken_down and closes the todo.
+  taken_down and closes the task.
 - app/services/distributions.py get_live_external_links filters on
   status == live and deleted_at IS NULL, which is what feeds the mini-program
   external_links endpoint.
@@ -87,7 +91,7 @@ todo_status_enum -> CHECK ((status)::text = ANY (ARRAY['open', 'done']))
 
 ## 4. Boundaries
 
-- The in-app todo service is a persisted stub (takedown_todos table); see
+- The in-app task service is a persisted stub (takedown_tasks table); see
   README.md for the integration point.
 - PostgreSQL 16 is the production target and was used to verify the migration;
   the test suite itself uses SQLite and needs no external service.

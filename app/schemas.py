@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
-from .config import get_platform_whitelists
+from .config import get_platform_whitelists, normalize_host
 from .models import DistributionStatus, Platform
 
 
@@ -14,7 +14,11 @@ def is_https_url(value: str) -> bool:
     if not value or not isinstance(value, str):
         return False
     parsed = urlparse(value)
-    return parsed.scheme.lower() == "https" and bool(parsed.netloc)
+    if parsed.scheme.lower() != "https" or not parsed.netloc:
+        return False
+    if parsed.username or parsed.password:
+        return False
+    return normalize_host(parsed.hostname or "") != ""
 
 
 class DistributionUpsertBody(BaseModel):

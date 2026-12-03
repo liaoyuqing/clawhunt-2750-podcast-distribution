@@ -17,7 +17,7 @@ alembic/                     Alembic environment and migrations
 alembic.ini                  Alembic configuration (URL comes from env at runtime)
 app/config.py                Environment + whitelist loading
 app/db.py                    Engine, session factory, schema initialisation
-app/models.py                Episode, DistributionRecord, TakedownTodo
+app/models.py                Episode, DistributionRecord, TakedownTask
 app/schemas.py               Pydantic bodies/responses and the external_url validator
 app/timeutil.py              Timezone normalisation helpers
 app/services/                distributions, takedown, external_links, reminders
@@ -36,7 +36,7 @@ credential, host or key is committed to the repository.
   neither is set the app falls back to a local SQLite file for development.
 - PODCAST_PLATFORMS_CONFIG: path to the platform whitelist YAML. Defaults to
   config/podcast_platforms.yaml.
-- PODCAST_DEFAULT_OWNER: assignee used when a takedown todo has no episode
+- PODCAST_DEFAULT_OWNER: assignee used when a takedown task has no episode
   owner yet.
 
 The external-platform domain whitelist lives in
@@ -47,21 +47,29 @@ platforms:
   xiaoyuzhou:
     allowed_domains:
       - xiaoyuzhoufm.com
+    allow_subdomains: true
   ximalaya:
     allowed_domains:
       - ximalaya.com
+    allow_subdomains: true
   apple_podcasts:
     allowed_domains:
       - podcasts.apple.com
+    allow_subdomains: true
   other:
     allowed_domains:
       - example-podcast.example
+    allow_subdomains: true
 ```
 
 external_url must use the https scheme and its host must match an allowed
-domain of the target platform (exact match or subdomain). Anything else is
-rejected with HTTP 422. Editing the YAML file changes the whitelist without any
-code change.
+domain of the target platform. Subdomain matching is opt-in through the
+allow_subdomains flag; set it to false to accept only the exact listed domain.
+Before the whitelist is consulted, normalize_host in app/config.py rejects any
+host that carries percent-encoding, a userinfo component, a port or a path
+separator, so encoded or double-encoded hostnames cannot bypass the whitelist.
+Anything else is rejected with HTTP 422. Editing the YAML file changes the
+whitelist without any code change.
 
 ## Database
 
@@ -72,7 +80,7 @@ python -m alembic upgrade head
 ```
 
 The initial revision 0001_create_podcast_distribution creates episodes,
-distribution_records and takedown_todos, including the unique constraint on
+distribution_records and takedown_tasks, including the unique constraint on
 (episode_id, platform).
 
 Enum columns are declared with native_enum=False (VARCHAR plus a CHECK
@@ -94,7 +102,7 @@ docs/EVIDENCE.md.
 | --- | --- | --- |
 | GET | /api/admin/podcast/episodes/{id}/distributions | List the episode's platform records, ordered by platform |
 | PUT | /api/admin/podcast/episodes/{id}/distributions/{platform} | Upsert one record (status, external_url, note, live_at, submitted_at) |
-| POST | /api/admin/podcast/episodes/{id}/takedown | Take the episode down: live records become pending_takedown and open todos |
+| POST | /api/admin/podcast/episodes/{id}/takedown | Take the episode down: live records become pending_takedown and open tasks |
 | POST | /api/admin/podcast/episodes/{id}/distributions/{platform}/confirm-takedown | Employee confirms the external takedown; the record becomes taken_down |
 | GET | /api/mini/podcast/episodes/{id}/external-links | Mini-program episode detail external_links: live records only |
 | GET | /api/admin/podcast/distributions/stale-submitted | Records submitted for more than 7 days and still not live |
@@ -109,16 +117,19 @@ detail body.
 ## Takedown workflow
 
 1. An episode is taken down. Every live record of that episode moves to
-   pending_takedown, and one 去外部平台下架 in-app todo is created per
-   record. The episode itself becomes taken_down.
+   pending_takedown, and one 去外部平台下架 in-app task is created per
+   record. The episode itself becomes taken_down. Episode.status uses its own
+   EpisodeStatus enum (published / taken_down); the episode-level taken_down is
+   the 下架 state required by this rule and is kept separate from the
+   distribution status enum.
 2. The responsible employee confirms the takedown on each platform. The record
-   moves to taken_down and its todo is marked done.
+   moves to taken_down and its task is marked done.
 3. Mini-program external_links only ever exposes live records, so after the
    cascade the links disappear from the episode detail page.
 
-The in-app todo service is modelled with the takedown_todos table and is a
+The in-app task service is modelled with the takedown_tasks table and is a
 stub: rows are persisted by the service so the workflow is testable. The
-integration point to replace the stub with the real in-app todo service is
+integration point to replace the stub with the real in-app task service is
 app/services/takedown.py (takedown_episode and confirm_takedown).
 
 ## Weekly reminder
@@ -140,8 +151,8 @@ The suite covers the three acceptance criteria:
   return 422; whitelist matching is per platform; a valid whitelisted https URL
   is accepted.
 - tests/test_takedown_integration.py: the takedown cascade moves live records
-  to pending_takedown, opens the todos, and confirmation moves the record to
-  taken_down and closes the todo.
+  to pending_takedown, opens the tasks, and confirmation moves the record to
+  taken_down and closes the task.
 - tests/test_external_links.py: external_links contains only live records and
   is empty after the takedown cascade.
 
@@ -149,7 +160,7 @@ All data used in tests is fictional.
 
 ## Boundaries
 
-- The in-app todo store is a persisted stub, not a live IM or task-board
+- The in-app task store is a persisted stub, not a live IM or task-board
   integration.
 - Authentication and per-organization authorization are outside the scope of
   this order; endpoints are admin-facing.
